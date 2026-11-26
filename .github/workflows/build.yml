@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev shellcheck zip
+
+      - name: Check scripts
+        run: shellcheck -s sh -S warning build.sh app/Syncthing/*.sh
+
+      - name: Set version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$TAG_VERSION" != "$(cat VERSION)" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match VERSION $(cat VERSION)"
+              exit 1
+            fi
+            echo "VERSION=$TAG_VERSION" >>"$GITHUB_ENV"
+          else
+            echo "VERSION=$(cat VERSION)-${GITHUB_SHA::7}" >>"$GITHUB_ENV"
+          fi
+
+      - name: Build
+        run: CC=gcc STRIP=strip ./build.sh
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Syncthing-${{ env.VERSION }}
+          path: dist/Syncthing-${{ env.VERSION }}.muxapp
+          if-no-files-found: error
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/Syncthing-$VERSION.muxapp" \
+            --verify-tag --title "Syncthing $VERSION" --generate-notes
